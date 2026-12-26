@@ -5,6 +5,11 @@
  *   docker run -d --rm --name vs-test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=vs -p 55432:5432 postgres:16-alpine
  *   DIRECT_URL=postgresql://postgres:test@localhost:55432/vs npx prisma migrate deploy
  *   TEST_DATABASE_URL=postgresql://postgres:test@localhost:55432/vs npm test
+ *
+ * To mimic production latency (Vercel → Supabase pooler), start the container with
+ * `--cap-add NET_ADMIN` and add a delay before running the tests:
+ *   docker exec vs-test sh -c 'apk add iproute2 && tc qdisc add dev eth0 root netem delay 100ms'
+ * Slow per-row writes or long transactions show up as failures here.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
