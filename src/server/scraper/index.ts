@@ -22,15 +22,18 @@ import {
 
 /** Re-scrape an episode's mirrors if they are older than this. */
 const EPISODE_STALE_MS = 12 * 60 * 60 * 1000;
-const UPSERT_CHUNK = 50;
+/** Parallel row updates; small, to stay well within the connection pool. */
+const DB_CONCURRENCY = 4;
 
 /** Series URL → Anime id, so each series is fetched at most once per run. */
 export type SeriesCache = Map<string, number>;
 
 const log = (...args: unknown[]) => console.log('[scraper]', ...args);
 
-async function inChunks<T>(items: T[], size: number, fn: (chunk: T[]) => Promise<unknown>) {
-  for (let i = 0; i < items.length; i += size) await fn(items.slice(i, i + size));
+/** Await mapLimit results and rethrow the first failure, if any. */
+async function settleAll<T>(results: Promise<PromiseSettledResult<T>[]>) {
+  const failed = (await results).find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 /** Fetch a series page, upsert the Anime and every episode it lists. Returns the Anime id. */
@@ -61,26 +64,43 @@ export async function syncSeries(seriesUrl: string, cache: SeriesCache = new Map
     select: { id: true },
   });
 
-  await inChunks(series.episodes, UPSERT_CHUNK, (chunk) =>
-    prisma.$transaction(
-      chunk.map((ep) =>
-        prisma.episode.upsert({
-          where: { sourceUrl: ep.url },
-          update: {
-            animeId: anime.id,
-            episodeTitle: ep.title,
-            episodeNumber: ep.number ?? null,
-            releasedAt: ep.releasedAt ?? null,
-          },
-          create: {
-            animeId: anime.id,
-            sourceUrl: ep.url,
-            episodeTitle: ep.title,
-            episodeNumber: ep.number ?? null,
-            releasedAt: ep.releasedAt ?? null,
-          },
-        })
-      )
+  // Bulk write: one read, one insert for new episodes, and updates only for
+  // episodes whose details changed. (Per-row upserts inside a transaction
+  // exceeded Prisma's 5s transaction limit over the pooled Supabase connection.)
+  const wanted = series.episodes.map((ep) => ({
+    sourceUrl: ep.url,
+    animeId: anime.id,
+    episodeTitle: ep.title,
+    episodeNumber: ep.number ?? null,
+    releasedAt: ep.releasedAt ?? null,
+  }));
+  const existing = new Map(
+    (
+      await prisma.episode.findMany({
+        where: { sourceUrl: { in: wanted.map((e) => e.sourceUrl) } },
+        select: { id: true, sourceUrl: true, animeId: true, episodeTitle: true, episodeNumber: true, releasedAt: true },
+      })
+    ).map((e) => [e.sourceUrl, e])
+  );
+
+  const toCreate = wanted.filter((e) => !existing.has(e.sourceUrl));
+  if (toCreate.length) {
+    await prisma.episode.createMany({ data: toCreate, skipDuplicates: true });
+  }
+
+  const toUpdate = wanted.flatMap((e) => {
+    const cur = existing.get(e.sourceUrl);
+    if (!cur) return [];
+    const changed =
+      cur.animeId !== e.animeId ||
+      cur.episodeTitle !== e.episodeTitle ||
+      cur.episodeNumber !== e.episodeNumber ||
+      (cur.releasedAt?.getTime() ?? null) !== (e.releasedAt?.getTime() ?? null);
+    return changed ? [{ id: cur.id, ...e }] : [];
+  });
+  await settleAll(
+    mapLimit(toUpdate, DB_CONCURRENCY, ({ id, sourceUrl: _url, ...data }) =>
+      prisma.episode.update({ where: { id }, data })
     )
   );
 
@@ -144,24 +164,42 @@ export async function syncEpisode(
     select: { id: true },
   });
 
-  await prisma.$transaction([
-    prisma.source.deleteMany({
-      where: { episodeId: episode.id, value: { notIn: mirrors.map((m) => m.url) } },
-    }),
-    ...mirrors.map((m) =>
-      prisma.source.upsert({
-        where: { episodeId_value: { episodeId: episode.id, value: m.url } },
-        update: { label: m.label, position: m.position, embedUrl: m.embedUrl },
-        create: {
-          episodeId: episode.id,
-          value: m.url,
-          label: m.label,
-          position: m.position,
-          embedUrl: m.embedUrl,
-        },
+  // Replace this episode's mirrors with bulk writes (no transaction; see syncSeries).
+  await prisma.source.deleteMany({
+    where: { episodeId: episode.id, value: { notIn: mirrors.map((m) => m.url) } },
+  });
+  const currentSources = new Map(
+    (
+      await prisma.source.findMany({
+        where: { episodeId: episode.id },
+        select: { id: true, value: true, label: true, position: true, embedUrl: true },
       })
-    ),
-  ]);
+    ).map((s) => [s.value, s])
+  );
+  const newSources = mirrors.filter((m) => !currentSources.has(m.url));
+  if (newSources.length) {
+    await prisma.source.createMany({
+      data: newSources.map((m) => ({
+        episodeId: episode.id,
+        value: m.url,
+        label: m.label,
+        position: m.position,
+        embedUrl: m.embedUrl,
+      })),
+      skipDuplicates: true,
+    });
+  }
+  const changedSources = mirrors.flatMap((m) => {
+    const cur = currentSources.get(m.url);
+    return cur && (cur.label !== m.label || cur.position !== m.position || cur.embedUrl !== m.embedUrl)
+      ? [{ id: cur.id, label: m.label, position: m.position, embedUrl: m.embedUrl }]
+      : [];
+  });
+  await settleAll(
+    mapLimit(changedSources, DB_CONCURRENCY, ({ id, ...data }) =>
+      prisma.source.update({ where: { id }, data })
+    )
+  );
 
   // Keep the series' "latest" ordering current.
   if (page.releasedAt) {
