@@ -6,33 +6,54 @@ datasource db {
   provider = "postgresql"
 }
 
+/// A series (one show/season), e.g. https://luciferdonghua.in/anime/<slug>/
 model Anime {
-  id        Int       @id @default(autoincrement())
-  name      String
-  image     String?
-  sourceUrl String    @unique
-  createdAt DateTime  @default(now())
-  episodes  Episode[]
+  id              Int       @id @default(autoincrement())
+  name            String
+  image           String?
+  description     String?
+  status          String?
+  genres          String[]  @default([])
+  sourceUrl       String    @unique
+  /// Release date of the newest known episode; drives "latest" ordering.
+  latestEpisodeAt DateTime?
+  lastScrapedAt   DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
+  episodes        Episode[]
+
+  @@index([latestEpisodeAt])
 }
 
+/// One episode post, e.g. https://luciferdonghua.in/<series>-episode-54-lucifer-donghua/
 model Episode {
-  id          Int      @id @default(autoincrement())
-  anime       Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
-  animeId     Int
-  episodeTitle String
-  streamUrl   String
-  createdAt   DateTime @default(now())
-  sources     Source[]
+  id            Int       @id @default(autoincrement())
+  anime         Anime     @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  animeId       Int
+  episodeTitle  String
+  episodeNumber Float?
+  sourceUrl     String    @unique
+  releasedAt    DateTime?
+  /// When the episode page (and its mirrors) was last scraped; null = not yet.
+  scrapedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+  sources       Source[]
 
-  @@unique([animeId, episodeTitle])
+  @@index([animeId, episodeNumber])
 }
 
+/// A video mirror for one episode.
 model Source {
   id        Int      @id @default(autoincrement())
   episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
   episodeId Int
+  /// The mirror page URL on the source site (…/v/<n>/).
   value     String
   label     String?
+  position  Int      @default(0)
+  /// Embeddable player URL resolved from the mirror page; null if it couldn't be resolved.
+  embedUrl  String?
   createdAt DateTime @default(now())
 
   @@unique([episodeId, value])

@@ -62,17 +62,31 @@ The app runs at **http://localhost:3000**.
 
 ## Populating Data
 
-With the dev server running, trigger the RSS scraper to populate anime and episodes:
+With the dev server running, trigger the scraper:
 
 ```powershell
 curl.exe -X POST http://localhost:3000/api/scrape
 ```
 
-Or via Postman / Thunder Client:
-- Method: `POST`
-- URL: `http://localhost:3000/api/scrape`
+If `CRON_SECRET` is set, add `-H "Authorization: Bearer <CRON_SECRET>"`.
 
-Scraping may take a moment depending on the number of feed entries.
+How it works:
+
+1. Reads the newest episode posts from the RSS feed and the homepage (`div.popularslider article`).
+2. For each episode page: saves the episode, follows its link to the **series** page (saved as an Anime, with synopsis, status, genres and its full episode list), and resolves every mirror (`…/v/<n>/`) to an embeddable player URL.
+3. Episodes that only appear in a series' episode list get their mirrors scraped the first time someone opens them.
+
+A run stops after ~45 s and reports `remaining`; call it again to continue. Episodes scraped in the last 12 hours are skipped (`?force=1` re-scrapes them).
+
+**Parser tests** run against saved pages in `fixtures/scraper/` (`npm test`). If the source site changes its markup, save fresh copies there and re-run the tests.
+
+### One-off cleanup of legacy rows
+
+The old scraper saved each episode post as an Anime. After the new scraper has populated real series, remove those legacy rows (their episodes cascade):
+
+```powershell
+npx prisma db execute --file prisma/cleanup/legacy-episode-anime.sql
+```
 
 ## API Routes
 
@@ -81,9 +95,7 @@ Scraping may take a moment depending on the number of feed entries.
 | `GET` | `/api/animes` | List all anime (paginated) |
 | `GET` | `/api/animes/[id]` | Get a single anime with episodes |
 | `GET` | `/api/episodes/[id]` | Get a single episode with sources |
-| `POST` | `/api/scrape` | Scrape RSS feed and upsert DB records |
-| `GET` | `/api/watchsource` | Resolve a watch source URL |
-| `GET` | `/api/loadsite` | Load external site data |
+| `POST` | `/api/scrape` | Scrape the latest episodes, their series and mirrors |
 
 ## Project Structure
 
@@ -96,7 +108,10 @@ src/
   lib/db.ts           # Prisma Client singleton (pg adapter)
   pages/              # Next.js pages and API routes
   components/         # Reusable UI components
-  server/             # Server-side utilities (sanitization)
+  views/              # Page views rendered by src/pages
+  server/queries.ts   # Database reads for pages
+  server/scraper/     # Source-site parsers (parse.ts), fetching and DB sync
+fixtures/scraper/     # Saved source pages for parser tests
 ```
 
 ## Scripts
@@ -107,6 +122,7 @@ src/
 | `npm run build` | Build for production |
 | `npm run start` | Start production server |
 | `npm run lint` | Run ESLint |
+| `npm test` | Run unit tests (scraper parsers against `fixtures/scraper/`) |
 
 ## CI/CD Pipeline
 

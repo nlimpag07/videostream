@@ -18,6 +18,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Unit tests
+        run: npm test
+
   build:
     name: build
     runs-on: ubuntu-latest

@@ -1,89 +1,39 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import axios from 'axios';
-import { XMLParser } from 'fast-xml-parser';
-import { load } from 'cheerio';
-import prisma from '../../../lib/db';
-import { sanitizeUrl } from '../../../server/sanitize';
+import { runScrape } from '../../../server/scraper';
 
-const RSS_URL = 'https://luciferdonghua.in/feed';
+// Allow up to 60s on Vercel; the scraper stops itself before this.
+export const config = { maxDuration: 60 };
 
+/**
+ * Scrape the latest episodes (and their series and mirrors).
+ *
+ * - POST, or GET for Vercel Cron.
+ * - If CRON_SECRET is set, requires `Authorization: Bearer <CRON_SECRET>`
+ *   (Vercel Cron sends this automatically).
+ * - `?force=1` re-scrapes episodes even if they were scraped recently.
+ * - Stops after ~45s; if `remaining > 0`, call again to continue.
+ */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', ['POST']);
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.setHeader('Allow', ['POST', 'GET']);
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
-  try {
-    await scrapeRssAndEpisodes();
-    return res.status(200).json({ message: 'Scrape completed' });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: 'Internal server error' });
+  const secret = process.env.CRON_SECRET;
+  if (secret && req.headers.authorization !== `Bearer ${secret}`) {
+    return res.status(401).json({ message: 'Unauthorized' });
   }
-}
+  // Without a secret only explicit POSTs run, so crawlers following links can't trigger it.
+  if (!secret && req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
+    return res.status(405).json({ message: 'Use POST, or set CRON_SECRET to enable GET for cron' });
+  }
 
-async function scrapeRssAndEpisodes() {
-  const res = await axios.get(RSS_URL, { timeout: 15000 });
-  const parser = new XMLParser({ ignoreAttributes: false });
-  const json = parser.parse(res.data);
-
-  const items = json.rss?.channel?.item || [];
-
-  for (const item of items) {
-    const title = item.title as string;
-    const link = sanitizeUrl(item.link as string);
-    let image: string | null = null;
-
-    if (item['media:thumbnail']?.['@_url']) {
-      image = sanitizeUrl(item['media:thumbnail']['@_url'] as string);
-    } else if (item.description) {
-      const $ = load(item.description as string);
-      const imgSrc = $('img').first().attr('src');
-      if (imgSrc) image = sanitizeUrl(imgSrc);
-    }
-
-    if (!link) continue;
-
-    const anime = await prisma.anime.upsert({
-      where: { sourceUrl: link },
-      update: { name: title, image: image || undefined },
-      create: { name: title, image: image || undefined, sourceUrl: link }
-    });
-
-    try {
-      const episodePageRes = await axios.get(link, { timeout: 15000 });
-      const $ = load(episodePageRes.data as string);
-
-      const episodeLinks: { title: string; url: string | null }[] = [];
-      $('a').each((_, el) => {
-        const href = $(el).attr('href');
-        const text = $(el).text().trim();
-        if (href && /episode|ep\s*\d+/i.test(text)) {
-          episodeLinks.push({ title: text || 'Episode', url: sanitizeUrl(href) });
-        }
-      });
-
-      for (const ep of episodeLinks) {
-        const streamUrl = ep.url;
-        if (!streamUrl) continue;
-
-        await prisma.episode.upsert({
-          where: {
-            animeId_episodeTitle: {
-              animeId: anime.id,
-              episodeTitle: ep.title
-            }
-          },
-          update: { streamUrl },
-          create: {
-            animeId: anime.id,
-            episodeTitle: ep.title,
-            streamUrl
-          }
-        });
-      }
-    } catch (err: any) {
-      console.error('Error scraping episodes for', link, err.message);
-    }
+  try {
+    const summary = await runScrape({ force: req.query.force === '1' });
+    return res.status(200).json({ message: 'Scrape completed', ...summary });
+  } catch (err) {
+    console.error('[scraper] run failed', err);
+    return res.status(502).json({ message: 'Could not reach the source site' });
   }
 }
