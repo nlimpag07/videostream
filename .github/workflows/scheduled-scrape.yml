@@ -1,0 +1,81 @@
+name: scheduled-scrape
+
+# Calls the deployed /api/scrape endpoint every hour so new episodes appear
+# automatically. Each call scrapes for up to ~45s; the job repeats while the
+# response reports `remaining` > 0.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   SCRAPE_URL   e.g. https://<your-vercel-domain>/api/scrape
+#   CRON_SECRET  same value as the CRON_SECRET env var in Vercel
+# Until SCRAPE_URL is set, runs are skipped with a notice instead of failing.
+
+on:
+  schedule:
+    - cron: '17 * * * *' # hourly, off the top of the hour
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Re-scrape episodes even if scraped in the last 12 hours'
+        type: boolean
+        default: false
+
+concurrency:
+  group: scheduled-scrape
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scrape:
+    name: scrape
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call scrape endpoint
+        env:
+          SCRAPE_URL: ${{ secrets.SCRAPE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FORCE: ${{ inputs.force && '1' || '0' }}
+          MAX_CALLS: 5
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SCRAPE_URL}" ]; then
+            echo "::notice::SCRAPE_URL secret is not set; skipping scheduled scrape."
+            exit 0
+          fi
+
+          url="${SCRAPE_URL}"
+          if [ "${FORCE}" = "1" ]; then url="${url}?force=1"; fi
+
+          auth=()
+          if [ -n "${CRON_SECRET}" ]; then auth=(-H "Authorization: Bearer ${CRON_SECRET}"); fi
+
+          {
+            echo "### Scheduled scrape"
+            echo
+            echo "| Call | Found | Scraped | Skipped | Failed | Remaining | Seconds |"
+            echo "|---:|---:|---:|---:|---:|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for call in $(seq 1 "${MAX_CALLS}"); do
+            status=$(curl -sS -o response.json -w '%{http_code}' --max-time 90 \
+              -X POST "${auth[@]}" "${url}") || status="000"
+
+            if [ "${status}" != "200" ]; then
+              echo "::error::Scrape call ${call} returned HTTP ${status}: $(head -c 500 response.json 2>/dev/null || true)"
+              exit 1
+            fi
+
+            read -r found scraped skipped failed remaining ms < <(
+              jq -r '[.found, .scraped, .skipped, (.failed | length), .remaining, .durationMs] | @tsv' response.json
+            )
+            echo "| ${call} | ${found} | ${scraped} | ${skipped} | ${failed} | ${remaining} | $((ms / 1000)) |" >> "$GITHUB_STEP_SUMMARY"
+
+            jq -r '.failed[] | "::warning::\(.url): \(.error)"' response.json
+
+            if [ "${remaining}" -eq 0 ]; then break; fi
+            # Forced runs re-scrape everything each call; one call is enough.
+            if [ "${FORCE}" = "1" ]; then break; fi
+          done
