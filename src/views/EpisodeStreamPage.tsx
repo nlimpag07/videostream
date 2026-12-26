@@ -241,7 +241,7 @@ const EpisodeStreamPage: React.FC<{ episode: EpisodeDetail }> = ({ episode }) =>
 
       <Heading>
         <Eyebrow>
-          Now playing{totalEpisodes > 0 && ` · Episode ${position} of ${totalEpisodes}`}
+          Now playing{totalEpisodes > 0 && ` · Episode ${episode.episodeNumber ?? position} of ${totalEpisodes}`}
         </Eyebrow>
         <Title>{episode.episodeTitle}</Title>
       </Heading>

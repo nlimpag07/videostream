@@ -3,7 +3,7 @@ import styled from 'styled-components';
 import Link from 'next/link';
 import EmptyState from '../components/EmptyState';
 import Seo from '../components/Seo';
-import type { AnimeDetail } from '../types';
+import type { AnimeDetail, EpisodeSummary } from '../types';
 
 const Container = styled.div`
   display: flex;
@@ -78,6 +78,52 @@ const PrimaryButton = styled(Link)`
   }
 `;
 
+const Tags = styled.ul`
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+`;
+
+const Tag = styled.li<{ $accent?: boolean }>`
+  padding: 0.125rem 0.625rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  border: 1px solid ${(p) => (p.$accent ? '#6366f1' : '#374151')};
+  color: ${(p) => (p.$accent ? '#c7d2fe' : '#d1d5db')};
+  background: ${(p) => (p.$accent ? 'rgba(99, 102, 241, 0.15)' : 'transparent')};
+`;
+
+const Synopsis = styled.p`
+  margin: 0;
+  color: #d1d5db;
+  max-width: 48rem;
+  white-space: pre-line;
+`;
+
+const Actions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+`;
+
+const SecondaryButton = styled(Link)`
+  display: inline-flex;
+  align-items: center;
+  padding: 0.625rem 1.125rem;
+  border-radius: 0.5rem;
+  border: 1px solid #374151;
+  color: #e5e7eb;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    border-color: #6366f1;
+  }
+`;
+
 const EpisodesTitle = styled.h2`
   font-size: 1.25rem;
   font-weight: 600;
@@ -117,10 +163,14 @@ const EpisodeNumber = styled.span`
   min-width: 1.75rem;
 `;
 
+const episodeLabel = (ep: EpisodeSummary, fallback: number) =>
+  `Episode ${ep.episodeNumber ?? fallback}`;
+
 const AnimeDetailsPage: React.FC<{ anime: AnimeDetail }> = ({ anime }) => {
   const [posterBroken, setPosterBroken] = useState(false);
   const count = anime.episodes.length;
   const first = anime.episodes[0];
+  const latest = anime.episodes[count - 1];
 
   return (
     <Container>
@@ -141,7 +191,25 @@ const AnimeDetailsPage: React.FC<{ anime: AnimeDetail }> = ({ anime }) => {
           <Meta>
             {count} {count === 1 ? 'episode' : 'episodes'}
           </Meta>
-          {first && <PrimaryButton href={`/episode/${first.id}`}>▶ Start watching</PrimaryButton>}
+          {(anime.status || anime.genres.length > 0) && (
+            <Tags aria-label="Status and genres">
+              {anime.status && <Tag $accent>{anime.status}</Tag>}
+              {anime.genres.map((g) => (
+                <Tag key={g}>{g}</Tag>
+              ))}
+            </Tags>
+          )}
+          {anime.description && <Synopsis>{anime.description}</Synopsis>}
+          {first && (
+            <Actions>
+              <PrimaryButton href={`/episode/${first.id}`}>▶ Start watching</PrimaryButton>
+              {latest && latest.id !== first.id && (
+                <SecondaryButton href={`/episode/${latest.id}`}>
+                  Latest: {episodeLabel(latest, count)}
+                </SecondaryButton>
+              )}
+            </Actions>
+          )}
         </Info>
       </TopSection>
       <section aria-labelledby="episodes-heading">
@@ -151,7 +219,7 @@ const AnimeDetailsPage: React.FC<{ anime: AnimeDetail }> = ({ anime }) => {
             {anime.episodes.map((ep, i) => (
               <li key={ep.id}>
                 <EpisodeItemLink href={`/episode/${ep.id}`}>
-                  <EpisodeNumber>{i + 1}</EpisodeNumber>
+                  <EpisodeNumber>{ep.episodeNumber ?? i + 1}</EpisodeNumber>
                   <span>{ep.episodeTitle}</span>
                 </EpisodeItemLink>
               </li>

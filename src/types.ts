@@ -22,9 +22,13 @@ export interface AnimeListResult {
 export interface EpisodeSummary {
   id: number;
   episodeTitle: string;
+  episodeNumber: number | null;
 }
 
 export interface AnimeDetail extends AnimeSummary {
+  description: string | null;
+  status: string | null;
+  genres: string[];
   episodes: EpisodeSummary[];
 }
 
@@ -39,6 +43,7 @@ export interface PlayerSource {
 export interface EpisodeDetail {
   id: number;
   episodeTitle: string;
+  episodeNumber: number | null;
   anime: AnimeSummary;
   sources: PlayerSource[];
   prev: EpisodeSummary | null;
