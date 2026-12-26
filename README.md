@@ -78,6 +78,12 @@ How it works:
 
 A run stops after ~45 s and reports `remaining`; call it again to continue. Episodes scraped in the last 12 hours are skipped (`?force=1` re-scrapes them).
 
+### Scheduled scrape
+
+The `scheduled-scrape` GitHub Actions workflow (`.github/workflows/scheduled-scrape.yml`) calls `/api/scrape` every hour at :17 and repeats while `remaining` > 0 (up to 5 calls). Each run's results show in the workflow summary; failed pages appear as warnings.
+
+To enable it, add two repository secrets (see [Required GitHub Secrets](#required-github-secrets)): `SCRAPE_URL` and `CRON_SECRET`. Until `SCRAPE_URL` is set, scheduled runs are skipped. To scrape on demand, open **Actions → scheduled-scrape → Run workflow** (tick *force* to re-scrape recent episodes).
+
 **Parser tests** run against saved pages in `fixtures/scraper/` (`npm test`). If the source site changes its markup, save fresh copies there and re-run the tests.
 
 ### One-off cleanup of legacy rows
@@ -134,8 +140,10 @@ push to main
        └─ deploy  →  vercel deploy --prod
 ```
 
+A separate `scheduled-scrape` workflow refreshes content hourly (see [Scheduled scrape](#scheduled-scrape)).
+
 PRs targeting `main` must pass two status checks before merge is allowed:
-- `ci / test` — ESLint
+- `ci / test` — ESLint and unit tests
 - `ci / build` — Production build
 
 ### Required GitHub Secrets
@@ -149,6 +157,8 @@ Add these under **Settings → Secrets and Variables → Actions**:
 | `VERCEL_TOKEN` | Vercel → Account Settings → Tokens |
 | `VERCEL_ORG_ID` | Vercel → Project Settings → General |
 | `VERCEL_PROJECT_ID` | Vercel → Project Settings → General |
+| `SCRAPE_URL` | Your deployment's scrape endpoint, e.g. `https://<your-vercel-domain>/api/scrape` — used by the scheduled scrape |
+| `CRON_SECRET` | Same value as the `CRON_SECRET` environment variable in Vercel — used by the scheduled scrape |
 
 > **Important:** `DIRECT_URL` (port `5432`) is only used by Prisma Migrate in CI. The app itself always connects via the pooler (`DATABASE_URL`, port `6543`).
 
