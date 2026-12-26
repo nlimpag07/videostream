@@ -1,13 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import styled from 'styled-components';
 import Link from 'next/link';
+import type { AnimeSummary } from '../types';
 
 interface Props {
-  anime: {
-    id: number;
-    name: string;
-    image?: string;
-  };
+  anime: AnimeSummary;
+  /** Load the image eagerly (for cards visible on first paint). */
+  priority?: boolean;
 }
 
 const CardLink = styled(Link)`
@@ -21,7 +20,8 @@ const CardLink = styled(Link)`
   color: inherit;
   transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 
-  &:hover {
+  &:hover,
+  &:focus-visible {
     border-color: #6366f1;
     box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.7);
     transform: translateY(-2px);
@@ -55,18 +55,21 @@ const PosterFallback = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0.75rem;
+  text-align: center;
   color: #6b7280;
   font-size: 0.875rem;
 `;
 
 const CardBody = styled.div`
-  padding: 0.5rem;
+  padding: 0.5rem 0.625rem;
   display: flex;
   align-items: center;
   flex: 1;
 `;
 
 const CardTitle = styled.p`
+  margin: 0;
   font-size: 0.875rem;
   font-weight: 500;
   display: -webkit-box;
@@ -75,14 +78,23 @@ const CardTitle = styled.p`
   overflow: hidden;
 `;
 
-const AnimeCard: React.FC<Props> = ({ anime }) => {
+const AnimeCard: React.FC<Props> = ({ anime, priority = false }) => {
+  const [broken, setBroken] = useState(false);
+  const showImage = anime.image && !broken;
+
   return (
-    <CardLink href={`/anime/${anime.id}`}>
+    <CardLink href={`/anime/${anime.id}`} title={anime.name}>
       <PosterWrapper>
-        {anime.image ? (
-          <PosterImage src={anime.image} alt={anime.name} />
+        {showImage ? (
+          <PosterImage
+            src={anime.image!}
+            alt=""
+            loading={priority ? 'eager' : 'lazy'}
+            decoding="async"
+            onError={() => setBroken(true)}
+          />
         ) : (
-          <PosterFallback>No image</PosterFallback>
+          <PosterFallback aria-hidden>No image</PosterFallback>
         )}
       </PosterWrapper>
       <CardBody>

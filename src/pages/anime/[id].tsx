@@ -1,8 +1,22 @@
-import React from 'react';
-import AnimeDetailsPage from '../AnimeDetailsPage';
+import type { GetServerSideProps } from 'next';
+import AnimeDetailsPage from '../../views/AnimeDetailsPage';
+import { getAnimeDetail, parsePositiveInt } from '../../server/queries';
+import { setPublicCache } from '../../server/cache';
+import type { AnimeDetail } from '../../types';
 
-const AnimeDetailsRoute: React.FC = () => {
-  return <AnimeDetailsPage />;
+interface Props {
+  anime: AnimeDetail;
+}
+
+export const getServerSideProps: GetServerSideProps<Props> = async ({ params, res }) => {
+  const id = parsePositiveInt(params?.id);
+  const anime = id ? await getAnimeDetail(id) : null;
+  if (!anime) return { notFound: true };
+
+  setPublicCache(res, 120);
+  return { props: { anime } };
 };
 
-export default AnimeDetailsRoute;
+export default function AnimeDetailsRoute({ anime }: Props) {
+  return <AnimeDetailsPage key={anime.id} anime={anime} />;
+}
